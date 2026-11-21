@@ -30,6 +30,8 @@ fatal(){ local l; l=$(srvlog | grep -E 'OutOfMemoryError' | tail -1)
          [ -n "$l" ] || l=$(srvlog | grep -E ' ERROR |Error|ds-ready:' | tail -1)
          echo "${l:-no error line in the log}" | sed -E 's/^.*\] //' | cut -c1-170; }
 fm(){ curl -s -m 3 $FWD/metrics | awk -v n="$1" '$1 == n {print $2}'; }
+cells(){ local d; d=$(ls -d /srv/vllm/runs/*-bench-"$LABEL-$1" 2>/dev/null | tail -1)   # one log line per agent cell of that bench run
+         python3 -I $D/cells.py "$d" 2>/dev/null | while IFS= read -r l; do qlog "$l ($2)"; done; }
 SET=${SET:-short}; VIA=${VIA:-forwarder}
 
 qlog "start: profile=$PROFILE settings: ${SETTINGS:-none}"
@@ -58,7 +60,7 @@ BR=br-$(docker network inspect ds-isolated --format '{{.Id}}' | cut -c1-12)
 iptables -C INPUT -i "$BR" -p tcp -d 172.31.250.1 --dport 8010 -j ACCEPT 2>/dev/null || iptables -I INPUT -i "$BR" -p tcp -d 172.31.250.1 --dport 8010 -j ACCEPT
 sleep 2
 WIN=$(curl -s -m 10 $FWD/v1/models | grep -oE '"max_model_len": ?[0-9]+' | grep -oE '[0-9]+' | head -1)
-qlog "ready: $(grep -oE 'GPU KV cache size: [0-9,]+ tokens' "$RUN/server.log" | tail -1); $(grep -oE 'ready on :[0-9]+ after [0-9]+ s' "$RUN/launcher.log" | tail -1); window=${WIN:-?}; $(grep -oE 'Available KV cache memory: [0-9.]+ GiB' "$RUN/server.log" | tail -1); forwarder=$(systemctl is-active $F)"
+qlog "ready: $(grep -oE 'GPU KV cache size: [0-9,]+ tokens' "$RUN/server.log" | tail -1); $(grep -oE 'ready on :[0-9]+ after [0-9]+ s' "$RUN/launcher.log" | tail -1); window=${WIN:-?}; forwarder=$(systemctl is-active $F); gpu-mem=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader)"
 KV=$(grep -oE 'GPU KV cache size: [0-9,]+ tokens' "$RUN/server.log" | tail -1 | grep -oE '[0-9][0-9,]*' | head -1 | tr -d ,)
 [ -n "$KV" ] || KV=2600000
 
@@ -89,10 +91,11 @@ case "$SET" in
   *)
     [ "$SET" = full ] && $B "$LABEL-sweep" sweep >/dev/null 2>&1
     AGENT_CONTEXTS="$CTXS" AGENT_COUNTS="${COUNTS:-1,5,8}" $B "$LABEL-agents" agents >/dev/null 2>&1
-    qlog "agents $CTXS x ${COUNTS:-1,5,8} via $VIA: $(grep -h 'SUMMARY' /srv/vllm/runs/*-bench-"$LABEL-agents"/bench.log 2>/dev/null | tail -1 | cut -c1-200); container=$(state) alloc-failures=$(alloc)"
+    cells agents "$([ "$VIA" = engine ] && echo 'straight to the engine' || echo 'through the forwarder')"
+    qlog "agents done: container=$(state) alloc-failures=$(alloc) gpu-mem=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader)"
     if [ "$VIA" = both ]; then
       BENCH_URL=$ENGINE AGENT_CONTEXTS="$CTXS" AGENT_COUNTS="${COUNTS:-1,5,8}" $B "$LABEL-agents-direct" agents >/dev/null 2>&1
-      qlog "agents straight to the engine: $(grep -h 'SUMMARY' /srv/vllm/runs/*-bench-"$LABEL-agents-direct"/bench.log 2>/dev/null | tail -1 | cut -c1-200)"
+      cells agents-direct "straight to the engine"
     fi
     [ "$SET" = full ] && AGENT_CONTEXTS=1000000 AGENT_COUNTS=1,2 $B "$LABEL-agents-1m" agents >/dev/null 2>&1 ;;
 esac
@@ -135,7 +138,7 @@ if [ -n "${STRESS_MIN:-}" ]; then
   if [ "$(state)" = running ]; then   # the same cells and the passkey test again: is the server as fast and as right as before?
     if [ "$SET" != grid ]; then
       AGENT_CONTEXTS="$CTXS" AGENT_COUNTS="${COUNTS:-1,5,8}" $B "$LABEL-agents-post" agents >/dev/null 2>&1
-      qlog "agents after the stress test: $(grep -h 'SUMMARY' /srv/vllm/runs/*-bench-"$LABEL-agents-post"/bench.log 2>/dev/null | tail -1 | cut -c1-200)"
+      cells agents-post "after the stress test"
     fi
     needle needle-post
   fi

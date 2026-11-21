@@ -119,9 +119,9 @@ TOOL = [{"type": "function", "function": {"name": "write_file", "description": "
 FORCE = {"type": "function", "function": {"name": "write_file"}}
 
 
-def tool_args(content):
+def tool_args(content, choice=FORCE):
     st, j = chat([{"role": "user", "content": "Call write_file with path \"notes/a.txt\" and with exactly this content, nothing added or removed:\n" + content}],
-                 tools=TOOL, tool_choice=FORCE, max_tokens=1500, temperature=0)
+                 tools=TOOL, tool_choice=choice, max_tokens=1500, temperature=0)
     if st != 200:
         return st, None, err(j)
     tc = (j["choices"][0]["message"].get("tool_calls") or [None])[0]
@@ -140,12 +140,21 @@ if want("tool"):
 
 if want("closers"):
     tricky = "A DSML parameter ends with </｜DSML｜ parameter> and a call ends with </｜DSML｜ invoke>, then text goes on: END-MARK"
-    st, args, why = tool_args(tricky)
+    # tool_choice "auto": the model writes the call in its own DSML format and the server's parser reads it back.
+    # (A forced call is written under a JSON grammar instead, where the model cannot emit these tokens at all.)
+    st, args, why = tool_args(tricky, "auto")
     c = (args or {}).get("content") or ""
     full = "END-MARK" in c and "</｜DSML｜ parameter>" in c
-    say("PASS" if full else "INFO", "closers",
-        ("the argument kept the DSML closers and the text after them" if full else
-         f"the argument was cut or changed: {(c[:150] if args is not None else why)!r}"))
+    if args is None:
+        say("INFO", "closers", f"no tool call to judge: {why}")
+    else:
+        say("PASS" if full else "INFO", "closers",
+            ("the parser kept the DSML closers inside the argument and the text after them" if full else
+             f"the argument was cut or changed: {c[:150]!r}"))
+    st, args, why = tool_args(tricky)
+    c = (args or {}).get("content") or ""
+    say("INFO", "closers-forced", "forced tool call with the same text: " +
+        ("kept whole" if "END-MARK" in c and "</｜DSML｜ parameter>" in c else f"got {(c[:80] if args is not None else why)!r}"))
 
 if want("maxtokens"):
     w = a.window or WINDOW_SERVER or 1048576
@@ -213,6 +222,28 @@ if want("abort"):
     say("PASS" if st == 200 and freed is not None else "FAIL", "abort",
         f"client left after {n} chunks: " + (f"slot and engine free after {freed:.1f} s" if freed is not None else "still busy after 20 s")
         + (f"; aborts counted {before:.0f} -> {after:.0f}" if before is not None and after is not None else ""))
+
+if want("doneclose"):
+    # Clients stop reading a streamed answer at its last event and hang up. That must not count as leaving early.
+    before = metric("dsfwd_client_aborts_total")
+    def one(_):
+        u = urllib.parse.urlparse(BASE); c = http.client.HTTPConnection(u.hostname, u.port, timeout=300)
+        c.request("POST", "/v1/chat/completions", json.dumps({"model": MODEL, "stream": True, "max_tokens": 60, "chat_template_kwargs": OFF,
+                  "messages": [{"role": "user", "content": "Count from 1 to 20."}]}), {"Content-Type": "application/json"})
+        r = c.getresponse()
+        for raw in r:
+            if raw.strip() == b"data: [DONE]":
+                break
+        c.close()
+        return r.status
+    with cf.ThreadPoolExecutor(4) as ex:
+        sts = list(ex.map(one, range(12)))
+    time.sleep(1); after = metric("dsfwd_client_aborts_total")
+    if before is None or after is None:
+        say("INFO", "doneclose", f"12 streamed answers closed at their last event: statuses {sorted(set(sts))} (not a forwarder address)")
+    else:
+        say("PASS" if after == before and set(sts) == {200} else "FAIL", "doneclose",
+            f"12 streamed answers closed at their last event: statuses {sorted(set(sts))}, counted as left early: {after - before:.0f}")
 
 if want("paths"):
     codes = {p: call(p)[0] for p in ("/docs", "/openapi.json", "/v1/unknown")}

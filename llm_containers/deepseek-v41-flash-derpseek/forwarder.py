@@ -121,21 +121,75 @@ def own_metrics(up):
     return "".join(f"# HELP {n} {h}\n# TYPE {n} {t}\n{n} {v}\n" for n, t, h, v in g).encode()
 
 
-async def relay(up_r, writer, sent):
-    """engine -> client, byte for byte, until the engine closes. Returns the status; sent[0] counts the bytes."""
-    code = 0
-    while True:
+class Resp:
+    """Follows an HTTP/1.1 response as it passes: status, bytes, and whether it is complete (so a client that
+    hangs up right after the last byte is not taken for one that left early)."""
+
+    def __init__(self):
+        self.n = 0; self.code = 0; self.done = False
+        self._buf = b""; self._head = False; self._mode = "eof"; self._left = 0; self._tail = b""
+
+    @property
+    def stream_done(self):
+        """a streamed answer whose last event has passed; clients stop reading there and hang up"""
+        return b"data: [DONE]" in self._tail
+
+    def feed(self, data):
+        self.n += len(data); self._tail = (self._tail + data)[-48:]
+        if not self._head:
+            self._buf += data
+            i = self._buf.find(b"\r\n\r\n")
+            if i < 0:
+                return
+            h = self._buf[:i].decode("latin-1").lower(); data = self._buf[i + 4:]; self._buf = b""; self._head = True
+            try:
+                self.code = int(h.split(" ", 2)[1])
+            except (IndexError, ValueError):
+                self.code = 0
+            if "transfer-encoding: chunked" in h:
+                self._mode = "chunked"
+            else:
+                cl = [l.split(":", 1)[1].strip() for l in h.split("\r\n") if l.startswith("content-length:")]
+                if cl and cl[0].isdigit():
+                    self._mode = "length"; self._left = int(cl[0])
+        if self._mode == "length":
+            self._left -= len(data); self.done = self._left <= 0
+        elif self._mode == "chunked":
+            self._buf += data
+            while self._buf and not self.done:
+                if self._left:                               # inside a chunk (its data and the CRLF after it)
+                    k = min(self._left, len(self._buf)); self._buf = self._buf[k:]; self._left -= k
+                    continue
+                j = self._buf.find(b"\r\n")
+                if j < 0:
+                    return
+                try:
+                    size = int(self._buf[:j].split(b";")[0] or b"0", 16)
+                except ValueError:
+                    self._mode = "eof"; return               # not what we expect: wait for the engine to close
+                self._buf = self._buf[j + 2:]
+                if size == 0:
+                    self.done = True
+                else:
+                    self._left = size + 2
+
+
+async def relay(up_r, writer, resp):
+    """engine -> client, byte for byte, until the response is complete or the engine closes"""
+    while not resp.done:
         chunk = await up_r.read(65536)
         if not chunk:
-            return code
-        if sent[0] == 0:
-            try:
-                code = int(chunk.split(b" ", 2)[1])
-            except (IndexError, ValueError):
-                code = 0
+            return
         writer.write(chunk)
         await writer.drain()
-        sent[0] += len(chunk)
+        resp.feed(chunk)
+    if resp._mode == "chunked":                              # the last CRLF of the chunked ending, if it comes separately
+        try:
+            rest = await asyncio.wait_for(up_r.read(65536), 0.5)
+            if rest:
+                writer.write(rest); await writer.drain(); resp.n += len(rest)
+        except asyncio.TimeoutError:
+            pass
 
 
 async def handle(reader, writer):
@@ -230,14 +284,16 @@ async def handle(reader, writer):
             out.append(f"Content-Length: {n}")
         up_w.write(("\r\n".join(out) + "\r\n\r\n").encode("latin-1") + body)
         await up_w.drain()
-        sent = [0]
-        pump = asyncio.ensure_future(relay(up_r, writer, sent))
+        resp = Resp()
+        pump = asyncio.ensure_future(relay(up_r, writer, resp))
         await asyncio.wait({pump, watch}, return_when=asyncio.FIRST_COMPLETED)
-        nout = sent[0]
+        nout = resp.n
         if pump.done():
-            code = pump.result(); nout = sent[0]
+            pump.result(); code = resp.code; nout = resp.n
             if nout == 0:
                 code = 502; note = "engine closed without an answer"; reply(writer, 502, "the engine closed the connection")
+        elif resp.done or resp.stream_done:
+            pump.cancel(); code = resp.code                 # the answer was complete; the client only hung up first
         else:
             pump.cancel(); code = 499; note = "client left"; S.client_aborts += 1
     except (ConnectionError, asyncio.IncompleteReadError, asyncio.TimeoutError) as e:

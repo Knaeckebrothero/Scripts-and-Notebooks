@@ -5,7 +5,7 @@
 # deepseek-forwarder.service is the only door to it.
 #
 # The unit counts as started only when the engine answers /health and is warmed up (ExecStartPost), which takes
-# about 6 minutes (about 12 on the first start of a new image). The stock server (deepseek-vllm.service) needs the
+# about 5 minutes (about 10 on the very first start, when the caches are empty). The stock server (deepseek-vllm.service) needs the
 # same GPU, so the two units exclude each other.
 
 [Unit]

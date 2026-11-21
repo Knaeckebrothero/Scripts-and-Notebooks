@@ -57,7 +57,7 @@ Host requirements are derpseek's (see its README): the `-1017` weights
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl start deepseek-derpseek deepseek-forwarder   # the first start takes about 12 minutes
+sudo systemctl start deepseek-derpseek deepseek-forwarder   # about 10 minutes the first time, about 5 later
 python3 ds_check.py --base http://127.0.0.1:8010            # API checks through the forwarder
 ```
 
@@ -76,7 +76,7 @@ Settings worth knowing (`engine.env`, `forwarder.env`):
 |---|---|
 | `ROWMAP`, `DERPSEEK_STAGE` | derpseek's split of GPU memory between experts, prompt staging and the KV cache |
 | `KV_CACHE_BYTES` | fixed size of the KV cache; without it vLLM takes whatever its start-up trial leaves |
-| `MAXLEN` | `--max-model-len` (the context limit, prompt and answer together) |
+| `MAXLEN` | `--max-model-len` (the context limit, prompt and answer together). A prompt above it, or a `max_tokens` above it, gets HTTP 400; a `max_tokens` that is merely larger than the room left is accepted, and the answer ends at the limit |
 | `DSF_LISTEN`, `DSF_ALLOW_API`, `DSF_ALLOW_METRICS` | where the forwarder listens and who may use it |
 | `DSF_MAX_ACTIVE`, `DSF_MAX_WAITING` | requests at the engine at once, and the length of the waiting line |
 
