@@ -10,9 +10,18 @@
 
 [Unit]
 Description=DeepSeek-V4.1-Flash on the derpseek engine (container deepseek-derpseek, isolated network)
-Requires=docker.service
-After=docker.service network-online.target deepseek-vllm.service
-Conflicts=deepseek-vllm.service
+# Boot ordering (both points found in the boot tests of 22 Nov 2026):
+# - This unit counts as started only when the engine is ready (about 5.5 minutes), and the GPU's CDI entry is written
+#   by nvidia-cdi-refresh.service, which runs only after multi-user.target is reached. With the default dependencies
+#   multi-user.target waits for this unit, and this unit waits for the CDI entry: a deadlock until ds-wait-gpu.sh
+#   gives up. DefaultDependencies=no keeps multi-user.target from waiting for this unit; the defaults that matter are
+#   listed below.
+# - Not After=nvidia-cdi-refresh.service: that would be an ordering cycle, and systemd drops this unit's start job.
+DefaultDependencies=no
+Requires=docker.service sysinit.target
+After=sysinit.target basic.target docker.service network-online.target deepseek-vllm.service
+Conflicts=deepseek-vllm.service shutdown.target
+Before=shutdown.target
 Wants=deepseek-derpseek-memguard.service
 RequiresMountsFor=/srv/models /srv/vllm
 # A failing start retries at most 3 times in 6 h instead of crash-looping.
@@ -24,6 +33,9 @@ Type=exec
 EnvironmentFile=/etc/deepseek-derpseek/unit.env
 ExecStartPre=-/usr/bin/docker rm -f deepseek-derpseek
 ExecStartPre=/opt/deepseek-vllm/derpseek/ds-net.sh
+# At boot the GPU's CDI entry appears about 2 minutes after this unit starts (nvidia-cdi-refresh.service writes
+# /var/run/cdi late); wait for it (at most 10 minutes).
+ExecStartPre=/opt/deepseek-vllm/derpseek/ds-wait-gpu.sh ${GPU}
 # Empty the page cache first, so cached files do not sit in memory the engine needs.
 ExecStartPre=/bin/sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
 ExecStart=/usr/bin/docker run --rm --name deepseek-derpseek \

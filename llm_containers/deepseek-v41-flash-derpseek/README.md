@@ -51,15 +51,24 @@ Host requirements are derpseek's (see its README): the `-1017` weights
 | File | Install as |
 |---|---|
 | `entrypoint.sh` | in the image (done by the build) |
-| `ds-net.sh`, `ds-ready.sh`, `ds-memguard.sh`, `forwarder.py`, `ds_check.py` | `/opt/deepseek-vllm/derpseek/` |
-| `unit.env`, `engine.env`, `forwarder.env` | `/etc/deepseek-derpseek/` (set `GPU` in `unit.env`) |
+| `ds-net.sh`, `ds-ready.sh`, `ds-memguard.sh`, `ds-wait-gpu.sh`, `forwarder.py`, `ds_check.py`, `quality_probe.py` | `/opt/deepseek-vllm/derpseek/` |
+| `unit.env`, `engine.env`, `forwarder.env` | `/etc/deepseek-derpseek/` (set `GPU` in `unit.env`; fill in the addresses in `forwarder.env`) |
 | `deepseek-derpseek.service`, `deepseek-derpseek-memguard.service`, `deepseek-forwarder.service` | `/etc/systemd/system/` |
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl start deepseek-derpseek deepseek-forwarder   # about 10 minutes the first time, about 5 later
-python3 ds_check.py --base http://127.0.0.1:8010            # API checks through the forwarder
+sudo systemctl enable --now deepseek-derpseek deepseek-forwarder   # about 10 minutes the first time, about 5.5 later
+python3 ds_check.py --base http://127.0.0.1:8000 --window 400000   # API checks through the forwarder
+python3 quality_probe.py --base http://127.0.0.1:8000 --label ours --runs 2 --out ours.json   # 66 questions with known answers
 ```
+
+Boot: the engine unit has `DefaultDependencies=no`, so `multi-user.target` does not wait for the engine's
+5.5-minute start. With the default dependencies the boot deadlocks on this machine: the GPU's CDI entry is written by
+`nvidia-cdi-refresh.service`, which runs only after `multi-user.target`, and `ds-wait-gpu.sh` waits for that entry.
+After a power-on the API answers about 9 minutes after the host comes up.
+
+Firewall: the forwarder binds the host's address, so a host firewall covers it (we use ufw: deny incoming; SSH;
+port 8000 only from the router and from the metrics reader). The engine container publishes no ports.
 
 How it is laid out:
 
@@ -85,7 +94,8 @@ test). They use the benchmark scripts of `../deepseek-v41-flash-vllm`.
 
 ## Status (November 2026)
 
-Measured on one machine with this engine and these settings before the image was baked: eight agents with
-385k-token contexts get about 950 tokens/s in total (the stock vLLM recipe: about 220), and a new 385k
-context is read in about 6 s. The image itself is built and checked file by file against that tested setup;
-its own long test run is still to come.
+In production on one DGX Station GB300 since 22 November 2026, with `MAXLEN=400000` and eight requests at once.
+The image passed its acceptance run: eight agents with 385k-token contexts get 933–947 tokens/s in total, about
+140 each (the stock vLLM recipe: about 220 in total, 29 each), a new 385k context is read in 5.7 s, and a
+12-hour stress test with eight tool-calling agents ran without preemptions, errors or allocation warnings. On a
+66-question check at temperature 0 it gave the same answers as the stock server.
