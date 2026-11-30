@@ -213,10 +213,6 @@ above it, never below it.
 | T3 | Opus, Sol, Gemini Carbon |
 | T4 | Fable, Astra |
 
-Placed by the Artificial Analysis Intelligence Index v5.0.2, checked 2026-11-30. No
-open-weights model reached T3 on it. In a harness with only open models, use the
-strongest one available and check its reports more closely in the synthesis.
-
 - A session on T4 sends its agents to T3. Reading code, notes and the web is well within
   T3, and a wave of 10–15 agents on T4 can use up a week's plan limit in one run (it did,
   2026-11-29).
