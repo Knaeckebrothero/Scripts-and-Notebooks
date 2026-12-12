@@ -30,8 +30,13 @@ RUN echo "de_DE.UTF-8 UTF-8" >> /etc/locale.gen && locale-gen && \
     done; true
 
 # `mamba create -n NAME` puts environments in the home folder, which survives
-# server restarts; nb_conda_kernels then lists them as kernels.
+# server restarts; nb_conda_kernels then lists them as kernels. It leaves the
+# base environment alone, so the stock kernels keep their standard names
+# (python3, ir, julia-*) and notebooks stay runnable by nbconvert or papermill.
 RUN conda config --system --prepend envs_dirs /home/jovyan/.conda/envs && \
+    mkdir -p "${CONDA_DIR}/etc/jupyter" && \
+    printf '{"CondaKernelSpecManager": {"env_filter": "^%s$"}}\n' "${CONDA_DIR}" \
+        > "${CONDA_DIR}/etc/jupyter/jupyter_server_config.json" && \
     fix-permissions "${CONDA_DIR}"
 
 USER ${NB_UID}

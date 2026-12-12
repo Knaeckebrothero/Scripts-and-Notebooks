@@ -47,10 +47,13 @@ installation" at startup.
 
 - A pull request that touches the image builds it and runs the smoke test. Nothing is pushed.
 - Every merge to `main` publishes `sha-<short>`.
-- A release tag `jupyter-notebook-vX.Y.Z` publishes `vX.Y.Z` and moves `latest`. `latest`
-  moves on releases only, never on a merge.
+- A release tag `jupyter-notebook-vX.Y.Z` points `vX.Y.Z` and `latest` at the
+  `sha-<short>` image of the tagged commit, the exact image that was built, smoke-tested and
+  piloted. It doesn't rebuild, since package versions aren't locked. Only if the tagged
+  commit has no `sha-` image (it didn't touch the image) does the release build and test.
+  `latest` moves on releases only, never on a merge.
 
-Cut a release from `main`:
+Cut a release from `main`, on the commit whose `sha-` image you piloted:
 
 ```bash
 git tag jupyter-notebook-vX.Y.Z && git push origin jupyter-notebook-vX.Y.Z
@@ -66,12 +69,18 @@ smoke test. Check the JupyterHub version it prints (see below).
 
 ## For users
 
-- `mamba create -n <name> python ipykernel` puts the environment in
-  `/home/jovyan/.conda/envs`, which survives server restarts, and it appears as a kernel in
-  the launcher.
+- Install your own packages into your own environment:
+  `mamba create -n <name> python ipykernel`, then `mamba install -n <name> ...`, or
+  `%pip install ...` in a notebook running on that kernel. The environment lives in `/home/jovyan/.conda/envs`, which
+  survives server restarts. It appears in the launcher as "Python [conda env:.conda-<name>]"
+  within about three minutes (the kernel list refreshes in the background); reload the page.
 - Plain `pip install` and `mamba install` into the base environment are gone after a server
-  restart, because the base environment lives in the image. Use your own environment, or
-  `pip install --user`.
+  restart, because the base environment lives in the image.
+- Avoid `pip install --user`. Those packages survive restarts but also load into the
+  notebook server itself, and an incompatible version can stop your server from starting.
+  If that happens, an admin has to remove `~/.local/lib/python3.*` from your home folder.
+- The stock kernels keep their standard names (`python3`, `ir`, `julia-*`), so notebooks
+  made here run elsewhere too, including with `jupyter nbconvert --execute`.
 
 ## For deployments
 
