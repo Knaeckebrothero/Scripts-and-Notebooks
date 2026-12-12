@@ -1,0 +1,134 @@
+name: jupyter-notebook
+
+# Build, smoke-test and publish the JupyterHub notebook image
+# (jupyterhub/notebook-image/) as ghcr.io/knaeckebrothero/jupyter-notebook.
+#
+# Triggers:
+#   - pull request or push to main touching jupyterhub/notebook-image/
+#     (Markdown-only changes do not trigger anything)
+#   - a release tag jupyter-notebook-vX.Y.Z
+#   - manual workflow_dispatch
+#
+# Tags published:
+#   - sha-<short>   every build on main, on a release tag, or by dispatch
+#   - vX.Y.Z        on a release tag
+#   - latest        ONLY on a release tag
+# A pull request builds and smoke-tests the image but pushes nothing.
+#
+# WHY `latest` IS RELEASE-ONLY: a hub that follows `latest` hands the image to
+# every user at their next server start. If `latest` followed main, every merge
+# would reach those users unreviewed. With this rule, work on main is piloted by
+# `sha-` pin, and `latest` moves only when a release is cut on purpose. Do not
+# add `latest` back to branch builds.
+#
+# Nothing is published unless the smoke test of that exact build passes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'jupyterhub/notebook-image/**'
+      - '!jupyterhub/notebook-image/**/*.md'
+      - '.github/workflows/jupyter-notebook.yml'
+    tags:
+      - 'jupyter-notebook-v*'
+  pull_request:
+    paths:
+      - 'jupyterhub/notebook-image/**'
+      - '!jupyterhub/notebook-image/**/*.md'
+      - '.github/workflows/jupyter-notebook.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: knaeckebrothero/jupyter-notebook
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is this a release?
+        id: release
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "version=${REF_NAME#jupyter-notebook-v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The base image alone is about 2.5 GB compressed.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          tags: |
+            type=sha,format=short,prefix=sha-
+            type=raw,value=v${{ steps.release.outputs.version }},enable=${{ steps.release.outputs.release == 'true' }}
+            type=raw,value=latest,enable=${{ steps.release.outputs.release == 'true' }}
+
+      # Build into the local daemon first and prove the image works, so a
+      # packaging mistake never reaches the registry.
+      - name: Build
+        uses: docker/build-push-action@v5
+        with:
+          context: ./jupyterhub/notebook-image
+          load: true
+          tags: smoke/jupyter-notebook:test
+          provenance: false
+          cache-from: type=gha,scope=jupyter-notebook,ignore-error=true
+          cache-to: type=gha,mode=min,scope=jupyter-notebook,ignore-error=true
+
+      - name: Smoke test
+        run: jupyterhub/notebook-image/tests/smoke.sh smoke/jupyter-notebook:test
+
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v5
+        with:
+          context: ./jupyterhub/notebook-image
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          cache-from: type=gha,scope=jupyter-notebook,ignore-error=true
