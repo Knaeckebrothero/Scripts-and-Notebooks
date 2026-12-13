@@ -1,0 +1,41 @@
+# A gate in front of the fake upstream, for check-gate.sh. Its own labels, so it can
+# run next to the real gate without either Service picking the other's pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jupyterhub
+nameSuffix: -test
+resources:
+  - ../../../gate
+configMapGenerator:
+  - name: hub-gate-site
+    literals:
+      - GATE_UPSTREAM=http://fake-upstream.jupyterhub.svc.cluster.local
+patches:
+  - target: {kind: Deployment, name: hub-gate}
+    patch: |-
+      - {op: replace, path: /metadata/labels/app.kubernetes.io~1name, value: hub-gate-test}
+      - {op: replace, path: /spec/selector/matchLabels/app.kubernetes.io~1name, value: hub-gate-test}
+      - {op: replace, path: /spec/template/metadata/labels/app.kubernetes.io~1name, value: hub-gate-test}
+  - target: {kind: Service, name: hub-gate}
+    patch: |-
+      - {op: replace, path: /metadata/labels/app.kubernetes.io~1name, value: hub-gate-test}
+      - {op: replace, path: /spec/selector/app.kubernetes.io~1name, value: hub-gate-test}
+  - target: {kind: NetworkPolicy, name: hub-gate}
+    patch: |-
+      - {op: replace, path: /spec/podSelector/matchLabels/app.kubernetes.io~1name, value: hub-gate-test}
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: fake-upstream
+          ports:
+            - {protocol: TCP, port: 80}
+      - op: add
+        path: /spec/ingress
+        value:
+          - from:
+              - ipBlock: {cidr: 0.0.0.0/0}
+            ports:
+              - {protocol: TCP, port: 80}

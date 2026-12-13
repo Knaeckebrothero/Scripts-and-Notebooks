@@ -35,6 +35,13 @@ data:
             return 200 "set\n";
         }
 
+        # Another user's server trying to set alice's cookies.
+        location = /user/eve/setcookies {
+            add_header Set-Cookie "jupyterhub-user-alice=evil; Path=/user/alice/" always;
+            add_header Set-Cookie "_xsrf=evil; Path=/user/alice/" always;
+            return 200 "set\n";
+        }
+
         location = /hub/setcookies {
             add_header Set-Cookie "jupyterhub-session-id=ok; Path=/" always;
             add_header Set-Cookie "jupyterhub-hub-login=ok; Path=/hub/" always;

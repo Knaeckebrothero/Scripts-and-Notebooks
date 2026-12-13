@@ -1,0 +1,18 @@
+# Hub gate. A site overlay provides ConfigMap hub-gate-site (GATE_UPSTREAM, normally
+# http://proxy-public.jupyterhub.svc.cluster.local), the Service's fixed clusterIP
+# and the ingress rule.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jupyterhub
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: hub-gate-conf
+    files:
+      - nginx.conf
+      - cookie_filter.js
+  - name: hub-gate-templates
+    files:
+      - default.conf.template=gate.conf.template

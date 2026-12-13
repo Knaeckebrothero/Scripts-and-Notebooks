@@ -1,0 +1,33 @@
+# Egress: DNS and the hub's proxy. Ingress: none here; a site overlay adds the
+# addresses the host's nginx connects from.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-gate
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hub-gate
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              component: proxy
+      ports:
+        - protocol: TCP
+          port: 8000

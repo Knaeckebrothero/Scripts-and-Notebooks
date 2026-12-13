@@ -1,0 +1,32 @@
+# Rendered by the nginx image with GATE_UPSTREAM only (NGINX_ENVSUBST_FILTER).
+server {
+    listen 80;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        proxy_pass ${GATE_UPSTREAM};
+        proxy_http_version 1.1;
+
+        proxy_set_header Cookie $filtered_cookie;
+        js_header_filter cookie_filter.response;
+
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Notebook uploads, kernels and terminals that stay open.
+        client_max_body_size 512m;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
