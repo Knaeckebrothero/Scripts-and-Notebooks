@@ -1,7 +1,7 @@
 # Shared Jupyter notebook image: design
 
 **Date:** 2026-12-12
-**Status:** agreed in conversation on 2026-12-12; to be built. Short design (a small, self-contained piece).
+**Status:** agreed in conversation on 2026-12-12; built and merged to main on 2026-12-13, published as `ghcr.io/knaeckebrothero/jupyter-notebook` (see `jupyterhub/notebook-image/README.md`). Short design (a small, self-contained piece).
 **Scope:** the single-user notebook image that JupyterHub starts for each user, and the GitHub Actions workflow that builds and publishes it. The hub deployment at the university site, the model proxy in front of the router and the student Postgres are separate pieces, designed later.
 
 ---
