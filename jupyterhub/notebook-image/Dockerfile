@@ -41,7 +41,10 @@ RUN conda config --system --prepend envs_dirs /home/jovyan/.conda/envs && \
 
 USER ${NB_UID}
 
+# jupyterhub-singleuser must match the hub: JupyterHub 5.5 (Zero to JupyterHub
+# chart 4.x) until the chart with JupyterHub 6 is final. See README.md.
 RUN mamba install --yes \
+        'jupyterhub-singleuser=5.5' \
         jupyter-resource-usage nb_conda_kernels jupyterlab-lsp python-lsp-server nbdime jupysql \
         psycopg pgvector-python duckdb polars openai python-dotenv neo4j-python-driver \
         pytesseract pypdf pdfplumber img2pdf python-docx && \

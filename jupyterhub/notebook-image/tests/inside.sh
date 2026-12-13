@@ -24,6 +24,11 @@ cd "$work"
 
 check uid test "$(id -u)" = 1000
 
+# --- hub version --------------------------------------------------------------
+# The hub runs JupyterHub 5.5 (Zero to JupyterHub chart 4.x); the server must match.
+
+check "jupyterhub 5.5" bash -c 'jupyterhub-singleuser --version | grep -Eq "^5\.5\."'
+
 # --- system tools (apt) -----------------------------------------------------
 
 for x in tesseract pdftoppm pdftotext gs unpaper pngquant psql sqlite3 dot magick \

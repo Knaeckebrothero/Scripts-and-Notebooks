@@ -94,11 +94,14 @@ smoke test. Check the JupyterHub version it prints (see below).
   c.JupyternautExtension.model_parameters = {"openai/<model>": {"api_base": "<endpoint>/v1"}}
   ```
 
-- The hub and the user servers should run the same JupyterHub major version. This image
-  has `jupyterhub-singleuser` 6.2.0 (with JupyterLab 4.6.7, Jupyter Server 2.21.1,
-  Python 3.14.10), so the hub must run JupyterHub 6. A Zero to JupyterHub deployment still
-  on JupyterHub 5 (chart 4.x) moves to a chart release with JupyterHub 6 when it switches
-  to this image.
+- The hub and the user servers must run the same JupyterHub version. This image pins
+  `jupyterhub-singleuser` to 5.5 (5.5.5, with JupyterLab 4.6.7, Jupyter Server 2.21.1,
+  Python 3.14.10), so the hub must run JupyterHub 5.5: Zero to JupyterHub chart 4.4.x or
+  4.5.x. The smoke test checks the pin. When the chart with JupyterHub 6 is final, drop the
+  pin in the `Dockerfile`, change the check in `tests/inside.sh`, and move every hub that
+  uses this image to that chart at the same time.
+- The university deployment (hub, model door, cookie filter, student Postgres) is described
+  in [`../deploy/README.md`](../deploy/README.md).
 
 ## Testing locally
 

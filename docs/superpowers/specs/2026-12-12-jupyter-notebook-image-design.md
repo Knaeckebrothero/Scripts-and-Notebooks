@@ -42,6 +42,7 @@ In JupyterHub every user's server is a container running as `jovyan` without roo
 - Images are amd64 only, like every other image in this repository.
 - The base image is about 2.5 GB compressed; the build runner needs disk freed first.
 - The single-user server and the hub should have the same JupyterHub major version. conda-forge is at `jupyterhub-singleuser` 6.2 (2026-12-12), while the homelab hub runs JupyterHub 5.5.4 (chart 4.4.4). The new university hub is installed at the image's major version; the homelab moves its chart to a JupyterHub 6 release when it switches to this image.
+  - **Changed 2026-12-13:** the only Zero to JupyterHub chart with JupyterHub 6 is a beta (5.0.0-beta.1), so the image pins `jupyterhub-singleuser=5.5` and both hubs run JupyterHub 5.5 (chart 4.4.x/4.5.x). The pin goes when the chart with JupyterHub 6 is final.
 
 ## 4. Approaches considered
 
