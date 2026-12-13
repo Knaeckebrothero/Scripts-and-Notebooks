@@ -1,0 +1,13 @@
+# Model door. A site overlay provides ConfigMap llm-door-site (ROUTER_UPSTREAM),
+# Secret llm-door-key (ROUTER_KEY) and an egress rule to the router.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jupyterhub
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: llm-door-conf
+    files:
+      - default.conf.template=door.conf.template

@@ -1,0 +1,29 @@
+# Rig only: the door in front of the fake upstream, with a made-up hub key.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jupyterhub
+resources:
+  - ../../../door
+configMapGenerator:
+  - name: llm-door-site
+    literals:
+      - ROUTER_UPSTREAM=http://fake-upstream.jupyterhub.svc.cluster.local
+secretGenerator:
+  - name: llm-door-key
+    literals:
+      - ROUTER_KEY=rig-hub-key
+patches:
+  - target:
+      kind: NetworkPolicy
+      name: llm-door
+    patch: |-
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: fake-upstream
+          ports:
+            - protocol: TCP
+              port: 80

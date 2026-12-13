@@ -1,0 +1,40 @@
+# Model door: student servers use http://llm.jupyterhub.svc.cluster.local/v1 as their
+# model endpoint. Requests without a key, or with the placeholder key, get the hub's
+# router key; a student's own key passes untouched. Rendered by the nginx image from
+# the environment (only ROUTER_UPSTREAM and ROUTER_KEY, see NGINX_ENVSUBST_FILTER).
+
+map $http_authorization $door_auth {
+    ""                               "Bearer ${ROUTER_KEY}";
+    "~*^bearer\s*$"                  "Bearer ${ROUTER_KEY}";
+    "~*^bearer\s+jupyterhub-door$"   "Bearer ${ROUTER_KEY}";
+    default                          $http_authorization;
+}
+
+server {
+    listen 80;
+    server_tokens off;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        proxy_pass ${ROUTER_UPSTREAM};
+        proxy_set_header Authorization $door_auth;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        # Streaming answers and long generations, as the router's own nginx.
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 1800s;
+        proxy_send_timeout 1800s;
+        client_max_body_size 200m;
+
+        # The router's certificate has no SAN; this hop stays on the host.
+        proxy_ssl_verify off;
+        proxy_ssl_server_name off;
+    }
+}
