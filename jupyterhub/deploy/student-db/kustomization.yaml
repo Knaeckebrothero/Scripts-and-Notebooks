@@ -1,0 +1,12 @@
+# Student Postgres: one server for all student teams. Each team gets its own
+# database and login from add-team-db.sh. The superuser Secret is created on the
+# cluster, never stored here (see add-team-db.sh).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: student-db
+resources:
+  - namespace.yaml
+  - quota.yaml
+  - statefulset.yaml
+  - service.yaml
+  - networkpolicy.yaml

@@ -1,0 +1,11 @@
+# Slightly above the server's own requests and limits.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: student-db
+spec:
+  hard:
+    requests.cpu: "1"
+    requests.memory: 2Gi
+    limits.cpu: "3"
+    limits.memory: 6Gi

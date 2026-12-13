@@ -1,0 +1,26 @@
+# Who reaches the server: student notebook servers and SRW (its whole namespace,
+# so the rule survives SRW relabelling its pods). Nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: student-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: jupyterhub
+          podSelector:
+            matchLabels:
+              component: singleuser-server
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: srw
+      ports:
+        - protocol: TCP
+          port: 5432
