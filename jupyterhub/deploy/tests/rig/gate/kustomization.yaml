@@ -1,0 +1,23 @@
+# Rig only: the gate in front of the hub's proxy, at the fixed address the host uses.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: jupyterhub
+resources:
+  - ../../../gate
+configMapGenerator:
+  - name: hub-gate-site
+    literals:
+      - GATE_UPSTREAM=http://proxy-public.jupyterhub.svc.cluster.local
+patches:
+  - target: {kind: Service, name: hub-gate}
+    patch: |-
+      - {op: add, path: /spec/clusterIP, value: 10.43.88.88}
+  - target: {kind: NetworkPolicy, name: hub-gate}
+    patch: |-
+      - op: add
+        path: /spec/ingress
+        value:
+          - from:
+              - ipBlock: {cidr: 0.0.0.0/0}
+            ports:
+              - {protocol: TCP, port: 80}

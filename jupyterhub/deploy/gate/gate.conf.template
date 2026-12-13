@@ -1,6 +1,9 @@
-# Rendered by the nginx image with GATE_UPSTREAM only (NGINX_ENVSUBST_FILTER).
+# Rendered by the nginx image with GATE_UPSTREAM and NGINX_LOCAL_RESOLVERS only
+# (NGINX_ENVSUBST_FILTER). The upstream is resolved per request, so the gate starts
+# before the hub exists and follows the proxy's Service if it is ever recreated.
 server {
     listen 80;
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=30s ipv6=off;
 
     location = /healthz {
         access_log off;
@@ -9,7 +12,8 @@ server {
     }
 
     location / {
-        proxy_pass ${GATE_UPSTREAM};
+        set $gate_upstream ${GATE_UPSTREAM};
+        proxy_pass $gate_upstream;
         proxy_http_version 1.1;
 
         proxy_set_header Cookie $filtered_cookie;

@@ -1,0 +1,115 @@
+# Generic Zero to JupyterHub 4.5.0 values (JupyterHub 5.5) for a single-node k3s site.
+# Site details (URLs, image tag, storage class, models, extra networks) go in a site
+# file; see site.example.yaml and ../README.md.
+#
+#   helm upgrade --install jupyterhub jupyterhub/jupyterhub --version 4.5.0 \
+#     -n jupyterhub -f values.yaml -f <site>.yaml
+
+hub:
+  config:
+    JupyterHub:
+      authenticator_class: generic-oauth
+    GenericOAuthenticator:
+      client_id: jupyterhub
+      login_service: Keycloak
+      scope: [openid, profile, email]
+      username_claim: preferred_username
+      # Keycloak client roles in the userinfo claim "roles" become JupyterHub groups.
+      manage_groups: true
+      auth_state_groups_key: oauth_user.roles
+      allowed_groups: [jupyter]
+      admin_groups: [jupyter-admin]
+  extraEnv:
+    # Read by OAuthenticator as client_secret.
+    OAUTH_CLIENT_SECRET:
+      valueFrom:
+        secretKeyRef:
+          name: jupyterhub-oidc
+          key: OAUTH_CLIENT_SECRET
+
+proxy:
+  service:
+    # Reached only through the hub gate, never from the network.
+    type: ClusterIP
+
+singleuser:
+  image:
+    name: ghcr.io/knaeckebrothero/jupyter-notebook
+    tag: set-in-site-file
+    pullPolicy: IfNotPresent
+  defaultUrl: /lab
+  # The image is large; the first start on a node can take minutes (pre-pull it).
+  startTimeout: 600
+  cpu:
+    guarantee: 0.5
+    limit: 4
+  memory:
+    guarantee: 1G
+    limit: 8G
+  storage:
+    type: dynamic
+    capacity: 20Gi
+    homeMountPath: /home/jovyan
+  extraEnv:
+    # The model door adds the hub's router key to keyless requests.
+    OPENAI_BASE_URL: http://llm/v1
+    OPENAI_API_BASE: http://llm/v1
+    OPENAI_API_KEY: jupyterhub-door
+  extraFiles:
+    # A site file adds JupyternautExtension (model and api_base) to the same file.
+    jupyter-server-config:
+      mountPath: /usr/local/etc/jupyter/jupyter_server_config.json
+      data:
+        MappingKernelManager:
+          cull_idle_timeout: 43200
+          cull_interval: 300
+  # Network policies block the cloud metadata address already; no root init container.
+  cloudMetadata:
+    blockWithIptables: false
+  networkPolicy:
+    # The internet, cluster DNS, the door and the student Postgres. Private ranges,
+    # the host's own addresses and the rest of the cluster stay blocked. A site adds
+    # its own networks as a separate NetworkPolicy (policies add up; this list would
+    # be replaced, not extended, by a list in the site file).
+    egressAllowRules:
+      nonPrivateIPs: true
+      privateIPs: false
+      cloudMetadataServer: false
+      dnsPortsKubeSystemNamespace: true
+      dnsPortsPrivateIPs: false
+      dnsPortsCloudMetadataServer: false
+    egress:
+      - to:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: llm-door
+        ports:
+          - protocol: TCP
+            port: 80
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: student-db
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: student-postgres
+        ports:
+          - protocol: TCP
+            port: 5432
+
+cull:
+  enabled: true
+  timeout: 86400
+  every: 600
+
+scheduling:
+  userScheduler:
+    enabled: false
+  userPlaceholder:
+    enabled: false
+
+prePuller:
+  hook:
+    enabled: false
+  continuous:
+    enabled: false

@@ -1,0 +1,36 @@
+# Rig only: dummy login, the locally built image and made-up model names.
+# The hub still expects Secret jupyterhub-oidc; the rig creates one with a dummy value.
+hub:
+  config:
+    JupyterHub:
+      authenticator_class: dummy
+    DummyAuthenticator:
+      password: rig-password
+    Authenticator:
+      allowed_users: [alice, max.müller]
+      admin_users: [alice]
+  services:
+    rig-check: {}
+  loadRoles:
+    check:
+      services: [rig-check]
+      scopes: [admin:servers, admin:users, admin:server_state, access:servers, read:users]
+
+singleuser:
+  image:
+    name: localhost/jupyter-notebook
+    tag: pin55
+    pullPolicy: Never
+  # The rig is a laptop-sized cluster.
+  cpu:
+    guarantee: 0.1
+  memory:
+    guarantee: 256M
+  extraFiles:
+    jupyter-server-config:
+      data:
+        JupyternautExtension:
+          initial_language_model: openai/rig-model
+          model_parameters:
+            openai/rig-model:
+              api_base: http://llm/v1

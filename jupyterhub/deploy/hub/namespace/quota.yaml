@@ -1,0 +1,14 @@
+# Room for the hub, proxy, door, gate and a handful of student servers
+# (each guaranteed 0.5 CPU / 1G, at most 4 CPU / 8G).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: jupyterhub
+  namespace: jupyterhub
+spec:
+  hard:
+    requests.cpu: "6"
+    requests.memory: 12Gi
+    limits.cpu: "24"
+    limits.memory: 64Gi
+    pods: "20"

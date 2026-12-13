@@ -1,0 +1,53 @@
+# Every key a site file must set, with placeholders. Keep the real file outside this
+# repository and pass it after values.yaml.
+
+hub:
+  config:
+    GenericOAuthenticator:
+      authorize_url: https://<keycloak>/realms/<realm>/protocol/openid-connect/auth
+      token_url: https://<keycloak>/realms/<realm>/protocol/openid-connect/token
+      userdata_url: https://<keycloak>/realms/<realm>/protocol/openid-connect/userinfo
+      oauth_callback_url: https://<hub address>/hub/oauth_callback
+      # false only for a self-signed Keycloak certificate on the same host.
+      validate_server_cert: true
+  # Tokens for check-hub.sh: no apiToken here, the chart generates one into Secret hub.
+  services:
+    <check service>: {}
+  loadRoles:
+    check:
+      services: [<check service>]
+      scopes: [admin:servers, admin:users, admin:server_state, access:servers, read:users]
+  db:
+    pvc:
+      storageClassName: <storage class>
+
+singleuser:
+  image:
+    tag: sha-<commit>
+  storage:
+    dynamic:
+      storageClass: <storage class>
+  extraFiles:
+    jupyter-server-config:
+      data:
+        JupyternautExtension:
+          initial_language_model: openai/<model>
+          model_parameters:
+            openai/<model>:
+              api_base: http://llm/v1
+
+# Networks the students may reach beyond the internet (for example the campus
+# network the server sits in) go in a separate NetworkPolicy, applied with kubectl:
+#
+#   apiVersion: networking.k8s.io/v1
+#   kind: NetworkPolicy
+#   metadata: {name: singleuser-site-egress, namespace: jupyterhub}
+#   spec:
+#     podSelector:
+#       matchLabels: {app: jupyterhub, component: singleuser-server}
+#     policyTypes: [Egress]
+#     egress:
+#       - to:
+#           - ipBlock:
+#               cidr: <network>/<prefix>
+#               except: [<every address of the host in that network>/32]

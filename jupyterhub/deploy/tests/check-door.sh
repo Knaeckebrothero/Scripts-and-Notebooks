@@ -102,10 +102,10 @@ else
     result "others refused" others_refused
     result "chat without key" status_is 200 "${json[@]}" -d "$chat}" "$DOOR/v1/chat/completions"
     result "embeddings refused" status_is 403 "${json[@]}" \
-        -d '{"model":"'$DOOR_EMBED_MODEL'","input":"x"}' "$DOOR/v1/embeddings"
+        -d '{"model":"'"$DOOR_EMBED_MODEL"'","input":"x"}' "$DOOR/v1/embeddings"
     result "invalid own key" status_is 401 "${json[@]}" -H "Authorization: Bearer sk-invalid" \
         -d "$chat}" "$DOOR/v1/chat/completions"
-    streams() { door -N "${json[@]}" -d "$chat,\"stream\":true}" "$DOOR/v1/chat/completions" | grep -q '^data:'; }
+    streams() { grep -q '^data:' < <(door -N "${json[@]}" -d "$chat,\"stream\":true}" "$DOOR/v1/chat/completions"); }
     result "streaming" streams
 fi
 

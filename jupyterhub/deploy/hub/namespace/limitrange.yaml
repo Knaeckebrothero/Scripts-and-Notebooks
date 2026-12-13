@@ -1,0 +1,15 @@
+# A quota on limits rejects pods that declare none; these defaults fill them in.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: jupyterhub
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi

@@ -6,7 +6,9 @@
 #   rig.sh down   delete the cluster
 #
 # Touches only the cluster jh-rig and its kube context k3d-jh-rig; the current
-# kube context is left as it is.
+# kube context is left as it is. The node shares the workstation's disk, so the
+# kubelet's image clean-up and disk eviction thresholds are raised (a nearly full
+# disk would otherwise delete the multi-GB notebook image), and the image is pinned.
 #
 # Environment:
 #   K3S_IMAGE       k3s node image (default: the host's k3s version)
@@ -38,11 +40,14 @@ load_image() {
         jq -r '.status.id' || true)
     if [ "$want" = "$have" ]; then
         echo "image $NOTEBOOK_IMAGE already loaded"
-        return
+    else
+        echo "loading $NOTEBOOK_IMAGE into $CLUSTER (several GB, takes a few minutes)"
+        "$IMAGE_ENGINE" save "$NOTEBOOK_IMAGE" |
+            "$NODE_ENGINE" exec -i "$NODE" ctr -n k8s.io images import -
     fi
-    echo "loading $NOTEBOOK_IMAGE into $CLUSTER (several GB, takes a few minutes)"
-    "$IMAGE_ENGINE" save "$NOTEBOOK_IMAGE" |
-        "$NODE_ENGINE" exec -i "$NODE" ctr -n k8s.io images import -
+    # Pinned images are never removed by the kubelet's image garbage collection.
+    "$NODE_ENGINE" exec "$NODE" ctr -n k8s.io images label "$NOTEBOOK_IMAGE" \
+        io.cri-containerd.pinned=pinned >/dev/null
 }
 
 up() {
@@ -53,6 +58,9 @@ up() {
             --image "$K3S_IMAGE" \
             --k3s-arg "--disable=traefik@server:0" \
             --k3s-arg "--disable=servicelb@server:0" \
+            --k3s-arg "--kubelet-arg=image-gc-high-threshold=99@server:0" \
+            --k3s-arg "--kubelet-arg=image-gc-low-threshold=98@server:0" \
+            --k3s-arg "--kubelet-arg=eviction-hard=imagefs.available<1%,nodefs.available<1%@server:0" \
             --kubeconfig-update-default --kubeconfig-switch-context=false \
             --wait
     fi

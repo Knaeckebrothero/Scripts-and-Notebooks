@@ -25,7 +25,10 @@ spec:
               containerPort: 80
           env:
             - name: NGINX_ENVSUBST_FILTER
-              value: ^GATE_UPSTREAM$
+              value: ^(GATE_UPSTREAM|NGINX_LOCAL_RESOLVERS)$
+            # The image then exports the pod's DNS servers as NGINX_LOCAL_RESOLVERS.
+            - name: NGINX_ENTRYPOINT_LOCAL_RESOLVERS
+              value: "1"
             - name: GATE_UPSTREAM
               valueFrom:
                 configMapKeyRef:

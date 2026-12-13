@@ -1,0 +1,7 @@
+# Namespace jupyterhub with its quota and default limits. Apply before the chart.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - quota.yaml
+  - limitrange.yaml

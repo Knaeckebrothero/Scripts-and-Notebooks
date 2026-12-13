@@ -1,0 +1,33 @@
+# JupyterHub through the host's nginx (a conf.d server block, rendered by the nginx
+# image's envsubst). From the environment:
+#   JUPYTERHUB_LISTEN    the TLS port students use
+#   JUPYTERHUB_UPSTREAM  the hub gate, http://<gate cluster IP>:80
+# Uses the certificate paths and the map $connection_upgrade of the router's block.
+server {
+    listen ${JUPYTERHUB_LISTEN} ssl;
+    server_tokens off;
+
+    ssl_certificate     /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+
+    # Notebook and data uploads.
+    client_max_body_size 512m;
+
+    location / {
+        proxy_pass ${JUPYTERHUB_UPSTREAM};
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+
+        # Kernels and terminals are WebSockets that can stay idle for a long time.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
