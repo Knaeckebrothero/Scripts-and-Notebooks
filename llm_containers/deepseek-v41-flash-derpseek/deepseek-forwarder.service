@@ -10,6 +10,11 @@ Conflicts=deepseek-vllm.service
 
 [Service]
 EnvironmentFile=/etc/deepseek-derpseek/forwarder.env
+# The keys (root-only files, created once on the host, never in git) reach the throwaway user through systemd's
+# credentials; without the files the unit does not start, so the port never runs open by accident.
+LoadCredential=api.key:/etc/deepseek-derpseek/keys/api.key
+LoadCredential=metrics.key:/etc/deepseek-derpseek/keys/metrics.key
+Environment=DSF_API_KEY_FILE=%d/api.key DSF_METRICS_KEY_FILE=%d/metrics.key
 ExecStart=/usr/bin/python3 -I /opt/deepseek-vllm/derpseek/forwarder.py
 Restart=always
 RestartSec=2

@@ -9,19 +9,27 @@ What it does:
   * only known paths pass (the OpenAI-compatible endpoints, /health, /metrics); everything else is 404
   * source addresses: DSF_ALLOW_API may use everything, DSF_ALLOW_METRICS only GET /metrics and /health,
     all others get 403
+  * keys, as a second lock after the address check: with DSF_API_KEY_FILE set, every request except GET /health
+    needs "Authorization: Bearer <key>" (constant-time check; missing or wrong: 401 with WWW-Authenticate: Bearer).
+    The API key opens everything, the metrics key (DSF_METRICS_KEY_FILE) only GET /metrics. Addresses in
+    DSF_KEY_EXEMPT need no key. The Authorization header is never passed on to the engine and never logged.
   * at most DSF_MAX_ACTIVE generation requests reach the engine at once; further ones wait in arrival order
     (at most DSF_MAX_WAITING, then 503)
   * when a client goes away, the engine's request is closed too, so the engine stops generating
-  * GET /metrics returns the engine's metrics plus its own (dsfwd_*)
-It logs one line per request (never the content) and keeps nothing.
+  * GET /metrics returns the engine's metrics plus its own (dsfwd_*), including dsfwd_stack_info
+  * GET /stack returns what serves the model (running image, the engine's start command hash, settings and weight
+    hashes, this forwarder's hashes) and a stack_id over all of them (record written by ds-stack.sh)
+It logs one line per request (never the content; a client's X-Request-Id as rid=...) and keeps nothing.
 
 Settings (environment):
   DSF_UPSTREAM=172.31.250.2:8112   DSF_LISTEN=127.0.0.1:8010[,addr:port...]
   DSF_MAX_ACTIVE=8   DSF_MAX_WAITING=64   DSF_MAX_BODY_MB=32
   DSF_ALLOW_API=127.0.0.0/8[,cidr...]   DSF_ALLOW_METRICS=[cidr,...]   DSF_LOG_PROBES=0
+  DSF_API_KEY_FILE=path   DSF_METRICS_KEY_FILE=path   DSF_KEY_EXEMPT=[cidr,...]
+  (a key file that is named but missing or empty stops the forwarder: it fails closed)
 One request per connection: the forwarder asks the engine to close after each answer and passes that on.
 """
-import asyncio, ipaddress, json, os, signal, socket, sys, time
+import asyncio, hashlib, hmac, ipaddress, json, os, signal, socket, sys, time
 
 
 def _nets(s):
@@ -40,20 +48,92 @@ MAX_BODY = int(os.environ.get("DSF_MAX_BODY_MB", "32")) * 2 ** 20
 ALLOW_API = _nets(os.environ.get("DSF_ALLOW_API", "127.0.0.0/8"))
 ALLOW_METRICS = _nets(os.environ.get("DSF_ALLOW_METRICS", ""))
 LOG_PROBES = os.environ.get("DSF_LOG_PROBES", "0") == "1"
+KEY_EXEMPT = _nets(os.environ.get("DSF_KEY_EXEMPT", ""))
+
+
+def _key(var):
+    """A key from the file named in `var` (systemd passes root-only files in through LoadCredential). The variable
+    unset: no key. Set, but the file missing or empty: stop, so a broken setup fails closed instead of open."""
+    path = os.environ.get(var, "").strip()
+    if not path:
+        return None
+    try:
+        k = open(path).read().strip()
+    except OSError as e:
+        sys.exit(f"ds-forwarder: {var}: cannot read the key file: {e.strerror}")
+    if not k:
+        sys.exit(f"ds-forwarder: {var}: the key file is empty")
+    return hashlib.sha256(k.encode()).digest()
+
+
+API_KEY = _key("DSF_API_KEY_FILE")          # everything
+METRICS_KEY = _key("DSF_METRICS_KEY_FILE")  # GET /metrics only
+if METRICS_KEY and not API_KEY:
+    sys.exit("ds-forwarder: a metrics key without an API key would leave the API open; set DSF_API_KEY_FILE too")
+
+STACK_FILE = os.environ.get("DSF_STACK_FILE", "/run/deepseek-derpseek/stack.json")   # written by ds-stack.sh
+
+
+def _sha(path):
+    try:
+        return hashlib.sha256(open(path, "rb").read()).hexdigest()
+    except OSError:
+        return None
+
+
+# This program's own code and settings, read once at start (the engine's part comes from STACK_FILE).
+SELF = {"forwarder_py_sha256": _sha(os.path.abspath(__file__)),
+        "forwarder_env_sha256": _sha(os.environ.get("DSF_ENV_FILE", "/etc/deepseek-derpseek/forwarder.env"))}
+
+
+def stack():
+    """What serves the model right now; stack_id is a hash of everything except the engine's start time, so it stays
+    the same over restarts as long as image, start command, settings, weights and this forwarder stay the same."""
+    try:
+        d = json.load(open(STACK_FILE))
+    except (OSError, ValueError):
+        d = {}
+    d.update(SELF)
+    same = {k: v for k, v in d.items() if k not in ("engine_started", "stack_id")}
+    d["stack_id"] = hashlib.sha256(json.dumps(same, sort_keys=True).encode()).hexdigest()[:16] if d.get("image_id") else None
+    return d
+
+
+def _rid(v):
+    """a client's X-Request-Id, reduced to safe characters for the log"""
+    return "".join(c for c in (v or "")[:80] if c.isalnum() or c in "._:/-") or None
+
 
 SLOT = {"/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages"}     # these take a slot
 FREE = {("GET", "/health"), ("GET", "/v1/models"), ("GET", "/version"), ("GET", "/metrics"),
-        ("POST", "/tokenize"), ("POST", "/detokenize")}
+        ("POST", "/tokenize"), ("POST", "/detokenize"), ("GET", "/stack")}
 METRICS_ONLY = {("GET", "/metrics"), ("GET", "/health")}
+# "authorization" too: the client's key is for this door and never reaches the engine. "x-request-id" is logged here
+# and not passed on: vLLM would use it as its own request id, and two requests with the same id would collide.
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer",
-       "upgrade", "expect", "host", "content-length", "x-forwarded-for"}
-REASON = {400: "Bad Request", 403: "Forbidden", 404: "Not Found", 411: "Length Required", 413: "Payload Too Large",
-          502: "Bad Gateway", 503: "Service Unavailable", 200: "OK"}
+       "upgrade", "expect", "host", "content-length", "x-forwarded-for", "authorization", "x-request-id"}
+REASON = {400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 411: "Length Required",
+          413: "Payload Too Large", 502: "Bad Gateway", 503: "Service Unavailable", 200: "OK"}
+
+
+def key_ok(headers, key):
+    """Does the request carry a valid key for (method, path)? /health needs none; /metrics takes either key."""
+    if API_KEY is None or key == ("GET", "/health"):
+        return True
+    auth = next((v for k, v in headers if k.lower() == "authorization"), "")
+    scheme, _, token = auth.strip().partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return False
+    got = hashlib.sha256(token.strip().encode()).digest()   # equal lengths, so the comparison takes constant time
+    ok = hmac.compare_digest(got, API_KEY)
+    if key == ("GET", "/metrics") and METRICS_KEY is not None:
+        ok = hmac.compare_digest(got, METRICS_KEY) | ok
+    return ok
 
 
 class S:   # counters
     active = 0; waiting = 0; total = 0; ok = 0; client_errors = 0; server_errors = 0
-    rejected_queue = 0; denied = 0; upstream_down = 0; client_aborts = 0
+    rejected_queue = 0; denied = 0; upstream_down = 0; client_aborts = 0; unauthorized = 0
     wait_sum = 0.0; wait_count = 0; max_active = 0; max_waiting = 0
     sem = None
 
@@ -114,11 +194,17 @@ def own_metrics(up):
          ("dsfwd_responses_server_error_total", "counter", "answers with status 500 and above, or none", S.server_errors),
          ("dsfwd_rejected_queue_full_total", "counter", "requests refused because the waiting line was full", S.rejected_queue),
          ("dsfwd_denied_total", "counter", "requests refused by address or path", S.denied),
+         ("dsfwd_unauthorized_total", "counter", "requests refused for a missing or wrong key (401)", S.unauthorized),
          ("dsfwd_upstream_unreachable_total", "counter", "requests that found the engine unreachable", S.upstream_down),
          ("dsfwd_client_aborts_total", "counter", "requests whose client went away before the answer ended", S.client_aborts),
          ("dsfwd_slot_wait_seconds_sum", "counter", "seconds requests spent waiting for a slot", round(S.wait_sum, 3)),
          ("dsfwd_slot_wait_seconds_count", "counter", "requests that asked for a slot", S.wait_count)]
-    return "".join(f"# HELP {n} {h}\n# TYPE {n} {t}\n{n} {v}\n" for n, t, h, v in g).encode()
+    out = "".join(f"# HELP {n} {h}\n# TYPE {n} {t}\n{n} {v}\n" for n, t, h, v in g)
+    st = stack()
+    lab = ",".join(f'{k}="{str(st.get(k) or "")}"' for k in ("stack_id", "image_id", "image_tag", "engine_started"))
+    out += ("# HELP dsfwd_stack_info what serves the model (GET /stack has the full record)\n"
+            f"# TYPE dsfwd_stack_info gauge\ndsfwd_stack_info{{{lab}}} 1\n")
+    return out.encode()
 
 
 class Resp:
@@ -198,7 +284,7 @@ async def handle(reader, writer):
     if sock is not None:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     t0 = time.monotonic(); method = path = "-"; code = 0; waited = 0.0; nin = nout = 0
-    slot = False; note = ""; up_w = None; watch = None
+    slot = False; note = ""; up_w = None; watch = None; rid = None
     try:
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
@@ -209,6 +295,7 @@ async def handle(reader, writer):
         except (asyncio.IncompleteReadError, asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError):
             code = 400; note = "bad or no request"; reply(writer, 400, "bad request"); return
         path = target.split("?", 1)[0]
+        rid = _rid(next((v for k, v in headers if k.lower() == "x-request-id"), None))
         try:
             ip = ipaddress.ip_address(peer)
         except ValueError:
@@ -224,6 +311,10 @@ async def handle(reader, writer):
             code = 403; S.denied += 1; reply(writer, 403, "address not allowed"); return
         if not allowed:
             code = 404; S.denied += 1; reply(writer, 404, f"{method} {path} is not served here"); return
+        if not any(ip in n for n in KEY_EXEMPT) and not key_ok(headers, key):
+            code = 401; S.unauthorized += 1
+            reply(writer, 401, "missing or wrong API key (Authorization: Bearer <key>)", extra="www-authenticate: Bearer\r\n")
+            return
         h = {k.lower(): v for k, v in headers}
         if "transfer-encoding" in h:
             code = 411; reply(writer, 411, "send the body with Content-Length"); return
@@ -237,6 +328,10 @@ async def handle(reader, writer):
             writer.write(b"HTTP/1.1 100 Continue\r\n\r\n"); await writer.drain()
         body = await asyncio.wait_for(reader.readexactly(n), 600) if n else b""
         nin = n
+
+        if key == ("GET", "/stack"):
+            out = (json.dumps(stack(), indent=1) + "\n").encode(); code = 200; nout = len(out)
+            reply(writer, 200, "", body=out); return
 
         if key == ("GET", "/metrics"):
             try:
@@ -324,7 +419,7 @@ async def handle(reader, writer):
         probe = method == "GET" and code == 200
         if LOG_PROBES or not probe:
             log(f"{peer} {method} {path} {code} in={nin} out={nout} wait={waited:.2f}s dur={time.monotonic() - t0:.2f}s "
-                f"active={S.active} waiting={S.waiting}" + (f" ({note})" if note else ""))
+                f"active={S.active} waiting={S.waiting}" + (f" rid={rid}" if rid else "") + (f" ({note})" if note else ""))
 
 
 def listen_socket(host, port):
@@ -343,7 +438,8 @@ async def main():
     servers = [await asyncio.start_server(handle, sock=listen_socket(h, p), limit=65536) for h, p in LISTEN]
     log(f"ds-forwarder: listening on {', '.join(f'{h}:{p}' for h, p in LISTEN)} -> {UP_HOST}:{UP_PORT}; slots {MAX_ACTIVE}, "
         f"waiting line {MAX_WAITING}, body limit {MAX_BODY >> 20} MiB; api from {[str(n) for n in ALLOW_API]}, "
-        f"metrics only from {[str(n) for n in ALLOW_METRICS]}")
+        f"metrics only from {[str(n) for n in ALLOW_METRICS]}; keys: api {'on' if API_KEY else 'OFF'}, "
+        f"metrics {'on' if METRICS_KEY else 'off'}, no key needed from {[str(n) for n in KEY_EXEMPT]}")
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)

@@ -22,4 +22,5 @@ if timeout 900 docker run --rm --name deepseek-derpseek-warm --network ds-isolat
 else
   echo "ds-ready: warm-up failed (serving anyway)"
 fi
+/opt/deepseek-vllm/derpseek/ds-stack.sh || echo "ds-ready: the stack record was not written"
 exit 0

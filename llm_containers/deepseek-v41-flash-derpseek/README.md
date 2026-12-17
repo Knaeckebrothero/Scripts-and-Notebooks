@@ -35,7 +35,7 @@ docker pull vllm/vllm-openai:v0.32.0-aarch64   # sha256:6ff5ff0ddf3658d2c2d677da
 (cd /srv/src/dsv41 && ./build.sh)
 
 # 3. the image (docker build with --network none; context and log in /srv/build/ds-image)
-sudo ./build-image.sh          # -> deepseek-v41-flash-derpseek:1.9-1
+sudo ./build-image.sh          # -> deepseek-v41-flash-derpseek:1.9-2 (1.9-2 = 1.9-1 + PROMPT_TOKENS_DETAILS in entrypoint.sh)
 ```
 
 `build-image.sh` refuses to build if a checkout is not at its pinned commit or has changed files.
@@ -51,11 +51,14 @@ Host requirements are derpseek's (see its README): the `-1017` weights
 | File | Install as |
 |---|---|
 | `entrypoint.sh` | in the image (done by the build) |
-| `ds-net.sh`, `ds-ready.sh`, `ds-memguard.sh`, `ds-wait-gpu.sh`, `forwarder.py`, `ds_check.py`, `quality_probe.py` | `/opt/deepseek-vllm/derpseek/` |
+| `ds-net.sh`, `ds-ready.sh`, `ds-memguard.sh`, `ds-wait-gpu.sh`, `ds-stack.sh`, `forwarder.py`, `ds_check.py`, `quality_probe.py`, `keytest.py` | `/opt/deepseek-vllm/derpseek/` |
 | `unit.env`, `engine.env`, `forwarder.env` | `/etc/deepseek-derpseek/` (set `GPU` in `unit.env`; fill in the addresses in `forwarder.env`) |
 | `deepseek-derpseek.service`, `deepseek-derpseek-memguard.service`, `deepseek-forwarder.service` | `/etc/systemd/system/` |
 
 ```bash
+# the two keys (API, metrics only): root-only files, never in git
+sudo install -d -m 0700 /etc/deepseek-derpseek/keys
+for k in api metrics; do sudo sh -c "umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/deepseek-derpseek/keys/$k.key"; done
 sudo systemctl daemon-reload
 sudo systemctl enable --now deepseek-derpseek deepseek-forwarder   # about 10 minutes the first time, about 5.5 later
 python3 ds_check.py --base http://127.0.0.1:8000 --window 400000   # API checks through the forwarder
@@ -78,6 +81,15 @@ How it is laid out:
   only door to the engine. It passes only the OpenAI-compatible paths, `/health` and `/metrics`, checks the
   source address, lets `DSF_MAX_ACTIVE` generation requests through at once (further ones wait in line), and
   closes the engine's request when a client leaves. It logs one line per request and never the content.
+- **Keys:** every request except `GET /health` needs `Authorization: Bearer <key>` (constant-time check, 401 with
+  `WWW-Authenticate: Bearer` otherwise). The API key opens everything, the metrics key only `GET /metrics`. The key
+  files reach the forwarder's throwaway user through systemd credentials; without them the forwarder does not start.
+  The header is never passed on to the engine or logged. `DSF_KEY_EXEMPT` lists addresses that need no key (here:
+  this host and the isolated network, for the checks). `keytest.py` tests all of this against a fake engine.
+- **Stack record:** `ds-stack.sh` (run by `ds-ready.sh`) writes the running image, the engine's exact start command
+  (hash), the settings files and the weights' revision to `/run/deepseek-derpseek/stack.json`. The forwarder adds its
+  own hashes and serves the record as `GET /stack` and as the metric `dsfwd_stack_info{stack_id=…}`. The `stack_id`
+  stays the same over restarts as long as nothing in the stack changes.
 
 Settings worth knowing (`engine.env`, `forwarder.env`):
 

@@ -1,12 +1,12 @@
 #!/bin/bash
 # Builds the engine image from the pinned checkouts in /srv/src (run as root on the Station).
-# Usage: build-image.sh [tag, default deepseek-v41-flash-derpseek:1.9-1]
+# Usage: build-image.sh [tag, default deepseek-v41-flash-derpseek:1.9-2]
 # Nothing is downloaded: the base image is local (pinned by digest) and the build runs with --network none.
 # Work folder: /srv/build/ds-image (context in ctx/, log in build.log). Afterwards run verify-image.py.
 set -euo pipefail
 export LC_ALL=C
 HERE=$(cd "$(dirname "$0")" && pwd)
-TAG=${1:-deepseek-v41-flash-derpseek:1.9-1}
+TAG=${1:-deepseek-v41-flash-derpseek:1.9-2}
 SRC=/srv/src; W=/srv/build/ds-image
 DERPSEEK_COMMIT=8afa27103bc421deca41566830ca10bf43d3574a
 DSV41_COMMIT=c542c5b3ef3d1f8a7a48b00d3ec3c856c7811e18
